@@ -1,0 +1,93 @@
+# PingMyNetwork Lab Write-Up: Day 2 – Not My Job (VLAN & DHCP Troubleshooting)
+
+![Lab Status](https://shields.io)
+![Platform](https://shields.io)
+![Topics](https://shields.io)
+
+## 📌 Scenario Overview
+Warehouse dock workstations (`DOCK1` through `DOCK4`) lost network connectivity and could not reach the default gateway (`10.20.30.1`), while the warehouse printer (`PRINTER`) on the same switch (`SW-WH1`) continued operating normally. 
+
+The objective of this lab was to diagnose why the workstations were isolated from the network, restore proper Layer 2 segmentation on the switch, and verify Layer 3 IP addressing via DHCP.
+
+---
+
+## 🛠️ Network Topology & Device Inventory
+
+| Device | Interface | Expected VLAN | VLAN Name | Role |
+| :--- | :--- | :--- | :--- | :--- |
+| **SW-WH1** | `Gi0/1` – `Gi0/5` | `30` | `DOCKS` | Warehouse Access Switch |
+| **DOCK1 – DOCK4** | `Gi0/1` – `Gi0/4` | `30` | `DOCKS` | Warehouse Workstations |
+| **PRINTER** | `Gi0/5` | `30` | `DOCKS` | Network Printer |
+| **Default Gateway** | — | `30` | `DOCKS` | `10.20.30.1` |
+
+---
+
+## 🔍 Troubleshooting Walkthrough & Write-Up
+
+### Step 1: Initial Connectivity Check & Symptom Analysis
+From **DOCK1**, I tested connectivity to the default gateway:
+```cmd
+C:\> ping 10.20.30.1
+
+Pinging 10.20.30.1 with 32 bytes of data:
+Reply from 169.254.116.82: Destination host unreachable.
+```
+* **Finding:** The source IP (`169.254.116.82`) indicated that `DOCK1` had fallen back to **APIPA** (Automatic Private IP Addressing). Because the workstation could not reach the DHCP server to obtain a `10.20.30.x` lease, it assigned itself a link-local address in the `169.254.0.0/16` range.
+
+---
+
+### Step 2: Switch Port & VLAN Audit (`SW-WH1`)
+Since the printer on port 5 was still working, I inspected the VLAN database on **SW-WH1** to compare port configurations:
+```text
+SW-WH1> enable
+SW-WH1# show vlan brief
+```
+* **Output Analysis:**
+  * `Gi0/5` (Printer) was assigned to **VLAN 30 (`DOCKS`)**.
+  * `Gi0/1`, `Gi0/2`, `Gi0/3`, and `Gi0/4` (Dock PCs) were mistakenly sitting in **VLAN 1 (`default`)**.
+* **Root Cause:** Because switches isolate broadcast traffic between different VLANs, DHCP Discover broadcasts from `DOCK1`–`DOCK4` in VLAN 1 could not reach the DHCP server or gateway located in VLAN 30.
+
+---
+
+### Step 3: Remediation on `SW-WH1`
+I entered global configuration mode on **SW-WH1** and reassigned ports `Gi0/1` through `Gi0/4` back to access ports in **VLAN 30**:
+```text
+SW-WH1# configure terminal
+SW-WH1(config)# interface range Gi0/1 - 4
+SW-WH1(config-if-range)# switchport mode access
+SW-WH1(config-if-range)# switchport access vlan 30
+SW-WH1(config-if-range)# end
+```
+
+---
+
+### Step 4: DHCP Lease Renewal & Verification
+Returning to **DOCK1**, I released the APIPA configuration, requested a fresh IP address from the DHCP server, and re-tested gateway reachability:
+```cmd
+C:\> ipconfig /release
+C:\> ipconfig /renew
+C:\> ping 10.20.30.1
+
+Pinging 10.20.30.1 with 32 bytes of data:
+Reply from 10.20.30.1: bytes=32 time=24ms TTL=128
+Reply from 10.20.30.1: bytes=32 time=14ms TTL=128
+Reply from 10.20.30.1: bytes=32 time=14ms TTL=128
+Reply from 10.20.30.1: bytes=32 time=14ms TTL=128
+```
+* **Result:** `DOCK1` successfully received a valid DHCP lease on the `10.20.30.0/24` subnet and restored full connectivity to the gateway (`0% packet loss`).
+
+---
+
+## 💡 Key Takeaways
+* **VLAN Isolation:** Devices connected to the same physical switch cannot communicate—or receive DHCP broadcasts—unless they belong to the same VLAN (or route through a Layer 3 device).
+* **APIPA as a Diagnostic Clue:** Seeing a `169.254.x.x` address on a Windows host immediately points to a Layer 1/Layer 2 path issue preventing DHCP broadcast traffic from reaching a DHCP server.
+* **Interface Range Efficiency:** Using `interface range Gi0/1 - 4` prevents configuration drift and ensures consistent access-port settings across multiple endpoints.
+
+---
+
+## 📸 Lab Previews
+*(Tip: Upload your screenshots into a `/screenshots` folder in your repo and update the filenames below)*
+* `screenshots/01-apipa-ping-failure.png` – Initial gateway ping failure showing `169.254.116.82` APIPA fallback.
+* `screenshots/02-show-vlan-brief.png` – Switch VLAN audit identifying `Gi0/1-4` in VLAN 1 vs. `Gi0/5` in VLAN 30 (`DOCKS`).
+* `screenshots/03-vlan-remediation.png` – Applying `switchport access vlan 30` across `Gi0/1 - 4`.
+* `screenshots/04-dhcp-restored.png` – Successful DHCP renewal and ping replies from `10.20.30.1`.
