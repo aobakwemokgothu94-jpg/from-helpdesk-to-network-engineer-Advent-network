@@ -1,0 +1,89 @@
+# From Helpdesk Technician to Network Engineer — Advent Event
+
+Hands-on network troubleshooting labs from the **PingMyNetwork** Advent Event (*From Helpdesk Technician to Network Engineer*), documenting real-world switch diagnostics, interface recovery, and connectivity verification.
+
+---
+
+## Day 1: First Day, First Ticket — *Dock Four Is Dark*
+
+### Scenario
+A warehouse workstation at **Dock 4** lost network connectivity. Six ports on the warehouse switch (`SW-WH1`) have configured descriptions, and two are administratively down. The objective is to identify the port serving Dock 4, restore its link state, and verify end-to-end ICMP reachability.
+
+### Network Topology & Addressing
+
+| Device | Interface | IPv4 Address | Subnet Mask | Default Gateway |
+| :--- | :--- | :--- | :--- | :--- |
+| **SW-WH1** | `GigabitEthernet0/4` (`DOCK4-PC`) | — | — | — |
+| **DOCK4** | `Fa0` | `10.20.30.24` | `255.255.255.0` | `10.20.30.1` |
+
+---
+
+### Troubleshooting Workflow & Commands
+
+#### 1. Endpoint IP Discovery (`DOCK4`)
+Checked the network configuration on the Dock 4 workstation to obtain its IPv4 address:
+```cmd
+ipconfig
+```
+* **Result:** `10.20.30.24`
+
+#### 2. Baseline Connectivity Check (`SW-WH1`)
+Tested reachability from the warehouse switch prior to remediation:
+```ios
+SW-WH1> ping 10.20.30.24
+```
+* **Result:** `Success rate is 0 percent (0/5)`
+
+#### 3. Switch Port Identification (`SW-WH1`)
+Entered privileged EXEC mode and inspected interface descriptions and link states:
+```ios
+SW-WH1> enable
+SW-WH1# show interfaces description
+```
+* **Finding:** `Gi0/4` (`DOCK4-PC`) showed `admin down` / `down`.
+
+#### 4. Interface Remediation (`SW-WH1`)
+Entered global configuration mode and enabled the affected interface:
+```ios
+SW-WH1# configure terminal
+SW-WH1(config)# interface Gi0/4
+SW-WH1(config-if)# no shutdown
+SW-WH1(config-if)# end
+```
+* **System Log:** `%LINK-3-UPDOWN: Interface GigabitEthernet0/4, changed state to up`
+
+#### 5. Connectivity Verification (`SW-WH1`)
+Re-tested ICMP reachability to Dock 4 from the switch:
+```ios
+SW-WH1# ping 10.20.30.24
+```
+* **Result:** `Success rate is 100 percent (5/5)`
+
+---
+
+### Lab Previews
+
+> **Note:** Place your screenshots inside a `previews/` folder in your repository to render the images below.
+
+#### 1. Endpoint IP Configuration (`DOCK4`)
+![Dock 4 IP Configuration](previews/day01-dock4-ipconfig.png)
+*Verifying the IPv4 address (`10.20.30.24`) on the Dock 4 workstation.*
+
+#### 2. Interface Diagnostics (`SW-WH1`)
+![Switch Interface Descriptions](previews/day01-show-interfaces-description.png)
+*Identifying `Gi0/4` (`DOCK4-PC`) in an `admin down` state via `show interfaces description`.*
+
+#### 3. Port Recovery & Verification (`SW-WH1`)
+![No Shutdown and Ping Verification](previews/day01-no-shutdown-ping.png)
+*Bringing `Gi0/4` back up with `no shutdown` and verifying ICMP reachability.*
+
+#### 4. Ticket Completion
+![Lab Completion Flag](previews/day01-flag-complete.png)
+*All three lab tasks verified (`3/3`) and ticket resolved.*
+
+---
+
+### Key Takeaways
+* **`show interfaces description`** quickly maps physical switch ports to endpoint labels alongside operational status.
+* **`admin down` / `down`** indicates an interface disabled via configuration (`shutdown`), resolved using **`no shutdown`** in interface configuration mode.
+* Always verify end-to-end reachability (`ping`) after changing interface states.
