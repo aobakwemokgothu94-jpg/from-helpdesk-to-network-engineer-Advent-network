@@ -1,0 +1,101 @@
+# PingMyNetwork Lab Write-Up: Day 3 – The Server Room (CDP Discovery, SSH & Management Connectivity)
+
+![Lab Status](https://shields.io)
+![Platform](https://shields.io)
+![Topics](https://shields.io)
+
+## 📌 Scenario Overview
+Starting from a console connection on the third-floor access switch (`SW-3F-ACC1`), the objective was to map out and verify remote management access across the building's network infrastructure via SSH, identify why one switch was invisible to Layer 2 discovery, restore Cisco Discovery Protocol (CDP) visibility, save the configuration persistently, and validate end-to-end management reachability from the HQ edge router (`R-HQ1`).
+
+---
+
+## 🛠️ Network Topology & Management Address Plan
+
+| Device | Management IP | VLAN | Role | Uplink / Core Connection |
+| :--- | :--- | :--- | :--- | :--- |
+| **R-HQ1** | `10.20.1.2` | — | HQ Edge Router | Connects to `SW-CORE1` (`G1/0/23`) |
+| **SW-CORE1** | `10.20.99.2` | `99` (`MGMT`) | Core Layer 3 Switch | Central distribution hub |
+| **SW-3F-ACC1** | `10.20.99.11` | `99` (`MGMT`) | 3rd Floor Access Switch | Connects to `SW-CORE1` (`G1/0/1`) |
+| **SW-WH1** | `10.20.99.12` | `99` (`MGMT`) | Warehouse Access Switch | Connects to `SW-CORE1` (`G1/0/24`) |
+| **SW-3F-SRV1** | `10.20.99.13` | `99` (`MGMT`) | 3rd Floor Server Switch | Connects to `SW-CORE1` (`G1/0/22`) |
+
+---
+
+## 🔍 Troubleshooting Walkthrough & Write-Up
+
+### Step 1: Establish Remote SSH Access to Core Infrastructure
+From the initial console on **SW-3F-ACC1**, I connected via SSH to the core switch **SW-CORE1** (`10.20.99.2`) using the administrative user `tech`:
+```text
+SW-3F-ACC1> ssh -l tech 10.20.99.2
+Password: ********
+SW-CORE1#
+```
+
+---
+
+### Step 2: Layer 2 Neighbor Discovery Audit (`SW-CORE1`)
+On **SW-CORE1**, I queried Cisco Discovery Protocol (CDP) to verify which directly connected infrastructure devices were advertising themselves:
+```text
+SW-CORE1# show cdp neighbors
+```
+* **Observed Neighbors:**
+  * `SW-3F-ACC1` on `Gig 1/0/1`
+  * `SW-3F-SRV1` on `Gig 1/0/22`
+  * `R-HQ1` on `Gig 1/0/23`
+* **Missing Neighbor:** **`SW-WH1`** (`10.20.99.12`) was absent from the CDP neighbor table despite being physically cabled to `Gig 1/0/24`.
+
+---
+
+### Step 3: Diagnose & Restore CDP on `SW-WH1`
+I opened an SSH session from `SW-CORE1` to **SW-WH1** (`10.20.99.12`) and inspected its running configuration (`show running-config`):
+```text
+SW-CORE1# ssh -l tech 10.20.99.12
+Password: ********
+SW-WH1# show running-config
+```
+* **Root Cause:** CDP was globally active, but a contractor had left `no cdp enable` configured on the uplink interface (`GigabitEthernet0/24`), preventing `SW-WH1` from sending or processing CDP frames toward `SW-CORE1`.
+* **Remediation & Persistence:** I re-enabled CDP on `GigabitEthernet0/24` and saved the running configuration to NVRAM (`startup-config`) so the fix survives a reboot:
+```text
+SW-WH1# configure terminal
+SW-WH1(config)# interface GigabitEthernet0/24
+SW-WH1(config-if)# cdp enable
+SW-WH1(config-if)# end
+SW-WH1# write memory
+Building configuration...
+[OK]
+SW-WH1# exit
+```
+
+---
+
+### Step 4: Complete SSH Verification & End-to-End ICMP Validation
+After returning to `SW-CORE1`, I verified SSH access to **SW-3F-SRV1** (`10.20.99.13`), then connected via SSH to the edge router **R-HQ1** (`10.20.1.2`) to confirm full management-plane reachability across all four switches:
+```text
+SW-CORE1# ssh -l tech 10.20.99.13
+SW-3F-SRV1# exit
+
+SW-CORE1# ssh -l tech 10.20.1.2
+R-HQ1# ping 10.20.99.2
+Success rate is 100 percent (5/5)
+R-HQ1# ping 10.20.99.11
+Success rate is 100 percent (5/5)
+R-HQ1# ping 10.20.99.12
+Success rate is 100 percent (5/5)
+R-HQ1# ping 10.20.99.13
+Success rate is 100 percent (5/5)
+```
+
+---
+
+## 💡 Key Takeaways
+* **Interface-Level vs. Global CDP:** Even when CDP is enabled globally (`cdp run`), an individual port configured with `no cdp enable` will silently drop out of neighbor tables—making `show cdp neighbors` look like a missing link.
+* **Out-of-Band / Management VLAN Verification:** Confirming reachability from the edge router (`R-HQ1`) to every access and distribution switch in `VLAN 99` ensures administrators can manage devices remotely without physical console access.
+* **Configuration Persistence:** Always run `write memory` (or `copy running-config startup-config`) after fixing production infrastructure so changes aren't lost during a power cycle.
+
+---
+
+## 📸 Lab Previews
+*(Save your screenshots in a `/screenshots` directory in your repository)*
+* `screenshots/day3-01-cdp-missing-neighbor.png` – `show cdp neighbors` on `SW-CORE1` revealing `SW-WH1` missing from the neighbor list.
+* `screenshots/day3-02-sw-wh1-cdp-fix.png` – Re-enabling `cdp enable` on `GigabitEthernet0/24` and saving with `write memory`.
+* `screenshots/day3-03-rhq1-mgmt-pings.png` – 100% ICMP ping success from `R-HQ1` to all four switches (`10.20.99.2`, `.11`, `.12`, `.13`).
