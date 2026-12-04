@@ -1,0 +1,147 @@
+# 🔇 From Helpdesk to Network Engineer — Day 5: The Quiet Floor
+
+![Platform](https://shields.io)
+![Track](https://shields.io)
+![Topic](https://shields.io)
+![Status](https://shields.io)
+
+## 📌 Scenario Overview
+* **Role:** Network Technician (Month 6 — \$67,000)
+* **Incident:** Multiple tickets (`#51402` – `#51411`) from **Floor 3** reporting that the intranet, email, and CRM fail to load, while local Floor 3 printing still works.
+* **Objective:** Diagnose why Floor 3 (`VLAN 10`) cannot reach resources beyond the floor switch (`SW-3F-ACC1`), restore uplink connectivity to **`SW-CORE1`** without disrupting management traffic (`VLAN 99`), verify DHCP and gateway reachability from **`PC1`**, and save the switch configuration.
+
+---
+
+## 🗺️ Network Topology & VLAN Preview
+
+```text
+                       [ Firewall / WAN ]
+                               | 10.20.0.0/30
+                         +-----+-----+
+
+                         |   R-HQ1   |
+                         +-----+-----+
+                               | 10.20.1.0/30
+                         +-----+-----+
+
+                         |  SW-CORE1 |
+                         +--+--+--+--+
+
+                            |  |  |
+            +---------------+  |  +---------------+
+
+            |                  |                  |
+      [ SW-WH1 ]         [ SW-3F-ACC1 ]     [ SW-SRV1 ]
+      (VLAN 30)       (Gi1/1/1 ↔ Gi1/0/1)   (VLAN 8/12)
+                      Allowed: 99 ❌ -> 10,99 ✅
+                               |
+                +--------------+--------------+
+
+                |   Floor 3 East — Users      |
+                |   VLAN 10: 10.20.10.0/24    |
+                |   VLAN 99: 10.20.99.0/24    |
+                +-----------------------------+
+```
+
+### Uplink VLAN Reference (`SW-3F-ACC1` ↔ `SW-CORE1`)
+
+| VLAN ID | Name | Subnet | Gateway on `SW-CORE1` | Status Before Fix |
+| :--- | :--- | :--- | :--- | :--- |
+| **`10`** | `OFFICE` | `10.20.10.0/24` | `10.20.10.1` | ❌ Missing from `SW-3F-ACC1` trunk |
+| **`99`** | `MGMT` | `10.20.99.0/24` | `10.20.99.2` | ✅ Allowed on both switches |
+
+> **Preview — Incident Queue & HQ Topology:**  
+> ![Day 5 Topology Preview](./screenshots/day05-quiet-floor-topology.png)
+
+---
+
+## 🔍 Troubleshooting & Walkthrough
+
+### 1. Trunk & Interface Inspection (`SW-3F-ACC1` vs. `SW-CORE1`)
+Checked active 802.1Q trunks and running configurations on both ends of the Floor 3 uplink:
+
+* **On `SW-CORE1` (`GigabitEthernet1/0/1`):**
+  ```ios
+  SW-CORE1# show running-config interface gi1/0/1
+  interface GigabitEthernet1/0/1
+   description TO SW-3F-ACC1 Gi1/1/1
+   no ip address
+   switchport mode trunk
+   switchport trunk allowed vlan 10,99
+  ```
+
+* **On `SW-3F-ACC1` (`GigabitEthernet1/1/1`):**
+  ```ios
+  SW-3F-ACC1# show interfaces trunk
+  Port        Mode         Encapsulation  Status        Native vlan
+  Gig1/1/1    on           802.1q         trunking      1
+
+  Port        Vlans allowed on trunk
+  Gig1/1/1    99
+
+  SW-3F-ACC1# show running-config interface gi1/1/1
+  interface GigabitEthernet1/1/1
+   description UPLINK TO SW-CORE1 Gi1/0/1
+   switchport mode trunk
+   switchport trunk allowed vlan 99
+  ```
+
+* **Root Cause:** `SW-3F-ACC1` only allowed **VLAN 99** (`MGMT`) on its uplink `GigabitEthernet1/1/1`, dropping all **VLAN 10** (`OFFICE`) frames heading toward `SW-CORE1` while allowing intra-VLAN local printing on Floor 3 to continue working.
+
+> **Preview — Trunk Mismatch Diagnostics:**  
+> ![Trunk Diagnostics Preview](./screenshots/day05-quiet-floor-trunk-check.png)
+
+---
+
+### 2. Restoring VLAN 10 on the Uplink (`SW-3F-ACC1`)
+Appended **VLAN 10** to the allowed VLAN list using `add` (preserving `VLAN 99`) and saved the configuration to NVRAM:
+
+```ios
+SW-3F-ACC1# configure terminal
+SW-3F-ACC1(config)# interface gi1/1/1
+SW-3F-ACC1(config-if)# switchport trunk allowed vlan add 10
+SW-3F-ACC1(config-if)# end
+SW-3F-ACC1# write memory
+Building configuration...
+[OK]
+```
+
+> **Preview — Trunk Remediation & Save (`SW-3F-ACC1`):**  
+> ![Switch Remediation Preview](./screenshots/day05-quiet-floor-switch-fix.png)
+
+---
+
+### 3. DHCP Lease Renewal & Gateway Verification (`PC1`)
+Because `PC1` had fallen back to an APIPA address (`169.254.200.220`) while VLAN 10 was blocked, renewed its DHCP lease from the server (`10.20.8.2`) and verified connectivity to the Floor 3 default gateway (`10.20.10.1`):
+
+```cmd
+C:\> ipconfig /renew
+DHCP: DISCOVER sent
+DHCP: OFFER received from 10.20.8.2
+DHCP: REQUEST sent
+DHCP: ACK received
+DHCP request successful.
+
+C:\> ping 10.20.10.1
+Pinging 10.20.10.1 with 32 bytes of data:
+Reply from 10.20.10.1: bytes=32 time=16ms TTL=128
+Reply from 10.20.10.1: bytes=32 time=12ms TTL=128
+Reply from 10.20.10.1: bytes=32 time=12ms TTL=128
+Reply from 10.20.10.1: bytes=32 time=15ms TTL=128
+
+Ping statistics for 10.20.10.1:
+    Packets: Sent = 4, Received = 4, Lost = 0 (0% loss),
+Approximate round trip times in milli-seconds:
+    Minimum = 12ms, Maximum = 16ms, Average = 14ms
+```
+
+> **Preview — `PC1` DHCP Renewal & Gateway Ping:**  
+> ![PC1 Verification Preview](./screenshots/day05-quiet-floor-pc1-ping.png)
+
+---
+
+## 🏁 Lab Answers & Flag Summary
+
+* **Section 1 — Incident Triage:** Completed
+* **Section 2 — Lab Flag (`2/2` Tasks Complete):** `PMN{ALLOWED_LIST_RESTORED}`
+* **Section 3 — Missing VLAN on Uplink:** `10`
