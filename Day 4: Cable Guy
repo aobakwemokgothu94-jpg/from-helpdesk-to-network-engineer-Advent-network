@@ -1,0 +1,133 @@
+# 🔌 From Helpdesk to Network Engineer — Day 4: Cable Guy
+
+![Platform](https://shields.io)
+![Track](https://shields.io)
+![Topic](https://shields.io)
+![Status](https://shields.io)
+
+## 📌 Scenario Overview
+* **Role:** Network Technician (Month 3 — \$67,000)
+* **Change Ticket:** `CHG-2214` (*Floor 3 East – 6 new desks*)
+* **Reviewer:** Sarah (Network Team)
+* **Objective:** Provision six newly cabled access ports (`Gi1/0/25` through `Gi1/0/30`) on switch **`SW-3F-ACC1`** for **VLAN 10** (`10.20.10.0/24`), enable **Spanning Tree PortFast**, label each port with its corresponding wall jack ID (`3F-E01` to `3F-E06`), verify DHCP and gateway connectivity (`10.20.10.1`), and save the running configuration.
+
+---
+
+## 🗺️ Network Topology & Port Mapping Preview
+
+```text
+                       [ Firewall / WAN ]
+                               | 10.20.0.0/30
+                         +-----+-----+
+
+                         |   R-HQ1   |
+                         +-----+-----+
+                               | 10.20.1.0/30
+                         +-----+-----+
+
+                         |  SW-CORE1 |
+                         +--+--+--+--+
+
+                            |  |  |
+            +---------------+  |  +---------------+
+
+            |                  |                  |
+      [ SW-WH1 ]         [ SW-3F-ACC1 ]     [ SW-SRV1 ]
+      (VLAN 30)       (Gi1/0/25 - Gi1/0/30)  (VLAN 8/12)
+                               |
+                +--------------+--------------+
+
+                |   Floor 3 East — 6 Desks    |
+                |   Subnet: 10.20.10.0/24     |
+                |   VLAN: 10 | GW: 10.20.10.1 |
+                +-----------------------------+
+```
+
+### Jack-to-Switch Port Mapping (`CHG-2214`)
+
+| Wall Jack | Patch Panel Port | Switch Port (`SW-3F-ACC1`) | Assigned VLAN |
+| :--- | :--- | :--- | :--- |
+| `3F-E01` | `25` | `Gi1/0/25` | `10` |
+| `3F-E02` | `26` | `Gi1/0/26` | `10` |
+| `3F-E03` | `27` | `Gi1/0/27` | `10` |
+| `3F-E04` | `28` | `Gi1/0/28` | `10` |
+| `3F-E05` | `29` | `Gi1/0/29` | `10` |
+| `3F-E06` | `30` | `Gi1/0/30` | `10` |
+
+> **Preview — Change Ticket (`CHG-2214`) & Topology:**  
+> ![Change Ticket Preview](./screenshots/day04-cable-guy-ticket.png)
+
+---
+
+## 🛠️ Implementation & Walkthrough
+
+### 1. Access Port Provisioning & PortFast (`SW-3F-ACC1`)
+Configured interfaces `GigabitEthernet1/0/25` through `GigabitEthernet1/0/30` as access ports in **VLAN 10**, enabled **PortFast** for immediate host link transition, and brought the interfaces up:
+
+```ios
+SW-3F-ACC1> enable
+SW-3F-ACC1# configure terminal
+SW-3F-ACC1(config)# interface range gi1/0/25-30
+SW-3F-ACC1(config-if-range)# switchport mode access
+SW-3F-ACC1(config-if-range)# switchport access vlan 10
+SW-3F-ACC1(config-if-range)# spanning-tree portfast
+SW-3F-ACC1(config-if-range)# no shutdown
+SW-3F-ACC1(config-if-range)# exit
+```
+
+### 2. Interface Descriptions & Saving Configuration
+Applied individual wall-jack descriptions (`3F-E01` to `3F-E06`) and saved the running configuration to NVRAM:
+
+```ios
+SW-3F-ACC1(config)# interface GigabitEthernet1/0/25
+SW-3F-ACC1(config-if)# description 3F-E01
+SW-3F-ACC1(config-if)# interface GigabitEthernet1/0/26
+SW-3F-ACC1(config-if)# description 3F-E02
+SW-3F-ACC1(config-if)# interface GigabitEthernet1/0/27
+SW-3F-ACC1(config-if)# description 3F-E03
+SW-3F-ACC1(config-if)# interface GigabitEthernet1/0/28
+SW-3F-ACC1(config-if)# description 3F-E04
+SW-3F-ACC1(config-if)# interface GigabitEthernet1/0/29
+SW-3F-ACC1(config-if)# description 3F-E05
+SW-3F-ACC1(config-if)# interface GigabitEthernet1/0/30
+SW-3F-ACC1(config-if)# description 3F-E06
+SW-3F-ACC1(config-if)# end
+SW-3F-ACC1# write memory
+Building configuration...
+[OK]
+```
+
+> **Preview — Switch CLI Configuration (`SW-3F-ACC1`):**  
+> ![Switch Config Preview](./screenshots/day04-cable-guy-switch-cli.png)
+
+---
+
+### 3. DHCP Lease & Gateway Verification (`EAST1`)
+From workstation **`EAST1`**, requested a DHCP IPv4 address on VLAN 10 and verified reachability to the default gateway (`10.20.10.1`):
+
+```cmd
+C:\> ipconfig /renew
+DHCP: OFFER received from 10.20.10.1
+DHCP: REQUEST sent
+DHCP: ACK received
+DHCP request successful.
+
+C:\> ping 10.20.10.1
+Reply from 10.20.10.1: bytes=32 time=26ms TTL=128
+Reply from 10.20.10.1: bytes=32 time=12ms TTL=128
+Reply from 10.20.10.1: bytes=32 time=14ms TTL=128
+Reply from 10.20.10.1: bytes=32 time=13ms TTL=128
+
+Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)
+```
+
+> **Preview — Host DHCP & Ping Verification (`EAST1`):**  
+> ![Host Verification Preview](./screenshots/day04-cable-guy-east1-ping.png)
+
+---
+
+## 🏁 Lab Answers & Flag Summary
+
+* **Section 1 — Reviewer Name:** `Sarah`
+* **Section 2 — Lab Flag (`4/4` Tasks Complete):** `PMN{SIX_DESKS_LIVE}`
+* **Section 3 — Assigned VLAN:** `10`
