@@ -1,0 +1,110 @@
+# 🌙 Day 8: Night Shift — OSPF Routing & Administrative Distance Troubleshooting
+
+![Lab Status](https://shields.io)
+![Platform](https://shields.io)
+![Track](https://shields.io)
+![Focus](https://shields.io)
+
+## 📋 Lab Overview
+
+In **Day 8: Night Shift**, you step into a **Network Admin** role during an overnight NOC shift monitoring 41 enterprise sites. At 03:20 AM, an outage alert triggers for the **Reno** site (`10.44.30.0/24`), where dock PCs lose all external connectivity despite the physical WAN link remaining up.
+
+This write-up documents the root cause analysis, Cisco IOS CLI troubleshooting steps, and key networking principles used to restore site connectivity.
+
+---
+
+## 🗺️ Network Topology & Addressing
+
+| Device / Site | Interface | IP Address / Subnet | Role / Notes |
+| :--- | :--- | :--- | :--- |
+| **R-HQ1** | `G0/0/2` | `10.255.0.1/30` | HQ Finance (`10.20.12.0/24`), OSPF Area 0 |
+| **R-WAN1** | `G0/0/0` | `10.255.0.2/30` | Core WAN Aggregation Router (Console Access) |
+| **R-WAN1** | `G0/0/1` | `10.255.0.13/30` | WAN Link to Tulsa |
+| **R-WAN1** | `G0/0/2` | `10.255.0.21/30` | WAN Link to Denver |
+| **R-WAN1** | `G0/0/3` | `10.255.0.29/30` | WAN Link to Reno |
+| **R-TULSA1** | `G0/0/0` | `10.255.0.14/30` | Tulsa Branch Router |
+| **R-DEN1** | `G0/0/0` | `10.255.0.22/30` | Denver Branch Router |
+| **R-RENO1** | `G0/0/0` | `10.255.0.30/30` | Reno Branch Router (`10.44.30.0/24` LAN) |
+| **Reno Dock PC** | NIC | `10.44.30.10/24` | Target host experiencing outage |
+
+---
+
+## 🔍 Incident Investigation & Root Cause
+
+### 1. Routing Table Baseline
+Checking the routing table summary on `R-WAN1` shows that dynamic routing via OSPF handles the bulk of the enterprise network:
+
+```ios
+R-WAN1# show ip route summary
+IP routing table name is default (0x0)
+IP routing table maximum-paths is 32
+Route Source    Networks    Subnets     Replicates  Overhead    Memory (bytes)
+connected       0           8           0           768         2336
+static          0           1           0           96          292
+ospf 1          0           312         0           29952       91104
+  Intra-area: 312 Inter-area: 0 External-1: 0 External-2: 0
+internal        4                                               18752
+Total           4           321         0           30816       112484
+```
+
+* **OSPF Learned Subnets:** `312`
+* **Static Subnets:** `1` *(Suspicious entry overriding dynamic routing)*
+
+### 2. Identifying the Misconfiguration
+Inspecting the specific route for Reno's dock subnet (`10.44.30.0/24`) on `R-WAN1` revealed a rogue static route misdirecting traffic to Tulsa (`10.255.0.14`):
+
+```ios
+R-WAN1> show ip route 10.44.30.0
+Routing entry for 10.44.30.0/24
+  Known via "static", distance 1, metric 0
+  Last update from 10.255.0.14, 00:00:00 ago
+  Routing Descriptor Blocks:
+  * 10.255.0.14
+      Route metric is 0, traffic share count is 1
+```
+
+* **Root Cause:** A static route has an **Administrative Distance (AD) of `1`**, whereas OSPF has an **AD of `110`**. Because `1 < 110`, `R-WAN1` preferred the incorrect static route over the valid OSPF path, blackholing Reno's traffic toward Tulsa.
+
+---
+
+## 🛠️ Remediation & Verification
+
+### 1. Remove the Rogue Static Route
+Enter privileged EXEC and global configuration mode on `R-WAN1` to delete the misconfigured static route and save the running configuration:
+
+```ios
+R-WAN1> enable
+R-WAN1# configure terminal
+R-WAN1(config)# no ip route 10.44.30.0 255.255.255.0 10.255.0.14
+R-WAN1(config)# end
+R-WAN1# write memory
+Building configuration...
+[OK]
+```
+
+### 2. Verify Connectivity
+Once the static route was removed, `R-WAN1` immediately installed the dynamically learned OSPF route for `10.44.30.0/24`, restoring connectivity to the Reno dock PC:
+
+```ios
+R-WAN1# ping 10.44.30.10
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to 10.44.30.10, timeout is 2 seconds:
+!!!!!
+Success rate is 100 percent (5/5), round-trip min/avg/max = 23/25/30 ms
+```
+
+---
+
+## 🚩 Lab Checkpoints & Flag
+
+* **How many routes has R-WAN1 learned through OSPF?** `312`
+* **A router holds a static route and an OSPF route for the same network. Which one does it use?** `static route`
+* **Lab Flag:** `PMN{NOBODY_TYPES_ROUTES_HERE}`
+
+---
+
+## 💡 Key Takeaways
+
+1. **Administrative Distance Precedence:** When identical prefixes are learned from multiple sources, Cisco routers always install the route with the lowest Administrative Distance (`Connected: 0` > `Static: 1` > `OSPF: 110`).
+2. **Dynamic Routing Scalability:** Across 41 sites and 300+ subnets, OSPF automates reachability and failover—manual static routes for dynamic internal subnets introduce single points of failure and routing loops/blackholes.
+3. **Configuration Persistence:** Always run `write memory` (or `copy running-config startup-config`) after incident remediation so fixes survive a device reload.
