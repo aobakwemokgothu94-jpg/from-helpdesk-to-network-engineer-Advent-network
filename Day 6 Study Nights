@@ -1,0 +1,165 @@
+# Network Engineering Lab: Inter-Office Static Routing (Two Routers, Two Offices, One Link)
+
+![Status](https://shields.io)
+![Platform](https://shields.io)
+![Certification%20Track](https://shields.io)
+![Topic](https://shields.io)
+
+## 📋 Overview
+
+This repository documents a hands-on Cisco IOS network engineering lab focused on establishing end-to-end IPv4 connectivity between two separate branch offices (**Office A** and **Office B**) across a point-to-point transit link using **Static Routing**.
+
+### 🎯 Lab Objectives
+1. Configure IPv4 addressing and activate physical interfaces on two unconfigured routers (**R1** and **R2**).
+2. Implement bidirectional static routes to allow traffic to traverse the transit subnet (`10.0.0.0/30`).
+3. Verify end-to-end host reachability between **PC1** (Office A) and **PC2** (Office B) using ICMP echo requests (`ping`).
+4. Persist active running configurations to non-volatile memory (`NVRAM`) on both routers.
+
+---
+
+## 🗺️ Network Topology & Addressing Table
+
+### Logical Topology Preview
+```text
++-------------------+          +-------------------+          +-------------------+          +-------------------+
+
+|        PC1        |          |        R1         |          |        R2         |          |        PC2        |
+|    (Office A)     |          |  (Branch Router)  |          |  (Branch Router)  |          |    (Office B)     |
++-------------------+          +-------------------+          +-------------------+          +-------------------+
+
+| IP: 192.168.1.10  |          | G0/1: 192.168.1.1 |          | G0/2: 10.0.0.2    |          | IP: 192.168.2.10  |
+| Mask: /24         |==========| G0/2: 10.0.0.1    |==========| G0/1: 192.168.2.1 |==========| Mask: /24         |
+| GW: 192.168.1.1   | 192.168. |                   | 10.0.0.  |                   | 192.168. | GW: 192.168.2.1   |
++-------------------+  1.0/24  +-------------------+  0/30    +-------------------+  2.0/24  +-------------------+
+```
+
+### IP Addressing Plan
+
+| Device | Interface / Role | IPv4 Address | Subnet Mask | CIDR | Default Gateway | Segment Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **PC1** | NIC (Host) | `192.168.1.10` | `255.255.255.0` | `/24` | `192.168.1.1` | Office A Workstation |
+| **R1** | `GigabitEthernet0/1` | `192.168.1.1` | `255.255.255.0` | `/24` | *N/A* | Office A LAN Gateway |
+| **R1** | `GigabitEthernet0/2` | `10.0.0.1` | `255.255.255.252` | `/30` | *N/A* | Point-to-Point WAN Link |
+| **R2** | `GigabitEthernet0/2` | `10.0.0.2` | `255.255.255.252` | `/30` | *N/A* | Point-to-Point WAN Link |
+| **R2** | `GigabitEthernet0/1` | `192.168.2.1` | `255.255.255.0` | `/24` | *N/A* | Office B LAN Gateway |
+| **PC2** | NIC (Host) | `192.168.2.10` | `255.255.255.0` | `/24` | `192.168.2.1` | Office B Workstation |
+
+---
+
+## ⚙️ Cisco IOS Configuration Scripts
+
+### 1. Router R1 Configuration
+Configures the Office A LAN interface, the `/30` transit link interface, a static route toward Office B (`192.168.2.0/24`), and saves the configuration.
+
+```cisco
+enable
+configure terminal
+hostname R1
+
+! Configure Office A LAN Gateway
+interface GigabitEthernet0/1
+ description LAN_Office_A
+ ip address 192.168.1.1 255.255.255.0
+ no shutdown
+exit
+
+! Configure Transit Link to R2
+interface GigabitEthernet0/2
+ description WAN_Link_to_R2
+ ip address 10.0.0.1 255.255.255.252
+ no shutdown
+exit
+
+! Static Route to Office B
+ip route 192.168.2.0 255.255.255.0 10.0.0.2
+! Note: Exit-interface syntax (ip route 192.168.2.0 255.255.255.0 GigabitEthernet0/2) is also valid on point-to-point links.
+
+end
+write memory
+```
+
+### 2. Router R2 Configuration
+Configures the `/30` transit link interface, the Office B LAN interface, a return static route toward Office A (`192.168.1.0/24`), and saves the configuration.
+
+```cisco
+enable
+configure terminal
+hostname R2
+
+! Configure Transit Link to R1
+interface GigabitEthernet0/2
+ description WAN_Link_to_R1
+ ip address 10.0.0.2 255.255.255.252
+ no shutdown
+exit
+
+! Configure Office B LAN Gateway
+interface GigabitEthernet0/1
+ description LAN_Office_B
+ ip address 192.168.2.1 255.255.255.0
+ no shutdown
+exit
+
+! Return Static Route to Office A
+ip route 192.168.1.0 255.255.255.0 10.0.0.1
+! Note: Exit-interface syntax (ip route 192.168.1.0 255.255.255.0 GigabitEthernet0/2) is also valid on point-to-point links.
+
+end
+write memory
+```
+
+---
+
+## 🔍 Verification & Output Previews
+
+### 1. Routing Table Preview (`show ip route`)
+On **R1**, the routing table confirms two directly connected networks (`C`) and one static route (`S`) pointing to Office B:
+
+```text
+R1# show ip route
+Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
+
+Gateway of last resort is not set
+
+      10.0.0.0/8 is variably subnetted, 2 subnets, 2 masks
+C        10.0.0.0/30 is directly connected, GigabitEthernet0/2
+L        10.0.0.1/32 is directly connected, GigabitEthernet0/2
+      192.168.1.0/24 is variably subnetted, 2 subnets, 2 masks
+C        192.168.1.0/24 is directly connected, GigabitEthernet0/1
+L        192.168.1.1/32 is directly connected, GigabitEthernet0/1
+S     192.168.2.0/24 [1/0] via 10.0.0.2
+```
+
+### 2. End-to-End Connectivity Preview (`PC1` -> `PC2`)
+Running an ICMP ping from **PC1** (`192.168.1.10`) to **PC2** (`192.168.2.10`) verifies bidirectional routing with **0% packet loss**:
+
+```text
+C:\>ping 192.168.2.10
+
+Pinging 192.168.2.10 with 32 bytes of data:
+Reply from 192.168.2.10: bytes=32 time=49ms TTL=126
+Reply from 192.168.2.10: bytes=32 time=39ms TTL=126
+Reply from 192.168.2.10: bytes=32 time=37ms TTL=126
+Reply from 192.168.2.10: bytes=32 time=33ms TTL=126
+
+Ping statistics for 192.168.2.10:
+    Packets: Sent = 4, Received = 4, Lost = 0 (0% loss),
+Approximate round trip times in milli-seconds:
+    Minimum = 33ms, Maximum = 49ms, Average = 40ms
+```
+
+### 3. Lab Completion Checklist & Flag
+- [x] **Task 1:** Address the interfaces of R1 and R2
+- [x] **Task 2:** Configure static routing
+- [x] **Task 3:** Ping from a PC in Office A to a PC in Office B
+- [x] **Task 4:** Save both configurations (`write memory`)
+- **Flag Captured:** `PMN{THERE_AND_BACK_AGAIN}`
+
+---
+
+## 💡 Key Takeaways & Troubleshooting Notes
+
+1. **Bidirectional Routing Requirement:** IP routing is strictly unidirectional. Connecting two isolated networks behind two routers requires **2 static routes**—one on **R1** for outbound packets (`192.168.2.0/24`) and a return route on **R2** for reply packets (`192.168.1.0/24`). Without the return route, destination hosts receive packets but drop the replies.
+2. **Subnet Mask Precision (`/30`):** Point-to-point router links use a `/30` mask (`255.255.255.252`), providing exactly 2 usable host IP addresses (`10.0.0.1` and `10.0.0.2`) to conserve IPv4 address space.
+3. **CLI Parser Workaround:** In browser-based IOS emulators where `.0.0` sequences in next-hop IP addresses trigger input parsing errors, specifying the outbound exit interface (`ip route <network> <mask> GigabitEthernet0/2`) provides a reliable alternative on point-to-point links.
+4. **Configuration Persistence:** Always execute `write memory` (or `copy running-config startup-config`) after verifying connectivity so interface states and static routes survive a device reload.
