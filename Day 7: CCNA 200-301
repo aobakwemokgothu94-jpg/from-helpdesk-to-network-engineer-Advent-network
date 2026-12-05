@@ -1,0 +1,86 @@
+# Day 7: CCNA 200-301 Readiness & Multi-Router OSPF Simulation
+
+## 📋 Preview & Module Summary
+* **Role:** Network Technician (Month 9)
+* **Milestone:** CCNA 200-301 Exam Completion & Promotion Eligibility (*Network Administrator*)
+* **Key Skills Practiced:**
+  * Diagnosing DHCP failures and APIPA (`169.254.0.0/16`) addressing
+  * Troubleshooting asymmetric routing and missing return paths on static routes
+  * Configuring single-area OSPF (`Area 0`) across a 3-router topology (`R1`–`R2`–`R3`)
+  * Verifying OSPF neighbor states (`FULL`), LSAs, ABR behavior, and inter-area routing (`O IA`)
+
+---
+
+## 🛠️ Part 1: Troubleshooting Scenarios
+
+### 1. APIPA Addressing (`169.254.216.31/16`)
+* **Symptom:** `ipconfig` displays an `Autoconfiguration IPv4 Address` of `169.254.216.31` with no Default Gateway.
+* **Root Cause:** The host is configured for DHCP, failed to receive a response from a DHCP server, and fell back to Automatic Private IP Addressing (APIPA).
+
+### 2. Static Route Ping Timeout
+* **Symptom:** Pinging from `R1`'s point-to-point interface to a host on `R2`'s LAN fails even though `R1` has a valid static route to `R2`'s LAN.
+* **Root Cause:** Asymmetric/missing return path—`R2` lacks a route back to `R1`'s source network and drops the ICMP Echo Reply packets.
+
+---
+
+## 🌐 Part 2: 3-Router OSPF Lab Configuration
+
+### Topology Overview
+* **R1:** `G0/1` (`10.0.12.0/30` to R2) | `G0/2` (`10.1.1.0/24` LAN – PC1 `10.1.1.10`)
+* **R2:** `G0/1` (`10.0.12.0/30` to R1) | `G0/2` (`10.0.23.0/30` to R3)
+* **R3:** `G0/1` (`10.0.23.0/30` to R2) | `G0/2` (`10.3.3.0/24` LAN – PC2 `10.3.3.10`)
+
+### Router Configurations
+
+#### **R1 Configuration**
+```ios
+enable
+configure terminal
+router ospf 1
+ network 10.0.12.0 0.0.0.3 area 0
+ network 10.1.1.0 0.0.0.255 area 0
+end
+copy running-config startup-config
+```
+
+#### **R2 Configuration**
+```ios
+enable
+configure terminal
+router ospf 1
+ network 10.0.12.0 0.0.0.3 area 0
+ network 10.0.23.0 0.0.0.3 area 0
+end
+copy running-config startup-config
+```
+
+#### **R3 Configuration**
+```ios
+enable
+configure terminal
+router ospf 1
+ network 10.0.23.0 0.0.0.3 area 0
+ network 10.3.3.0 0.0.0.255 area 0
+end
+copy running-config startup-config
+```
+
+### Verification Results
+* **End-to-End Connectivity:** `ping 10.3.3.10` from **PC1** (`10.1.1.10`) succeeded with **0% packet loss**.
+* **Persistence:** Running configurations saved to NVRAM across `R1`, `R2`, and `R3`.
+
+---
+
+## 📖 Part 3: OSPF Quick-Reference Cheatsheet
+
+| Concept / Command | Purpose / Meaning |
+| :--- | :--- |
+| **`Area 0`** | The OSPF backbone area; all other areas must connect to it. |
+| **`ABR`** | Area Border Router; connects two or more OSPF areas and maintains one LSDB per area. |
+| **`Type 1 LSA`** | Router LSA; describes a router's directly connected links within an area. |
+| **`O IA`** | Routing table code indicating an OSPF **Inter-Area** route learned via an ABR. |
+| **`FULL` State** | Confirms OSPF neighbors have finished exchanging LSDBs and formed a working adjacency. |
+| **`%OSPF-5-ADJCHG`** | Syslog message confirming an OSPF neighbor adjacency state change (e.g., reaching `FULL`). |
+| **`show ip ospf neighbor`** | Displays OSPF neighbor relationships, Router IDs, and adjacency states (`FULL`). |
+| **`show ip ospf`** | Displays general OSPF process details and confirms whether a router is an ABR or ASBR. |
+| **`show run \| section ospf`** | Filters the running configuration to display only OSPF-related lines. |
