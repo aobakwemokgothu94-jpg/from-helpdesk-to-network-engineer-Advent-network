@@ -1,0 +1,156 @@
+# Day 9: The Red Dashboard — OSPF Adjacency Troubleshooting
+
+## Overview
+* **Course / Platform:** PingMyNetwork — *From Helpdesk to Network Engineer*
+* **Lesson:** Day 9: The Red Dashboard (3 Chapters)
+* **Scenario:** Overnight OSPF neighbor adjacency drop between HQ (`R-WAN1`) and the Tulsa branch (`R-TULSA1`), cutting off routing to the Tulsa dock network (`10.31.30.0/24`).
+* **Outage Duration:** 22 minutes (`03:07 AM` – `03:29 AM`)
+* **Flag:** `FMN{BACK_TO_FULL}`
+* **Postmortem Question Answer:** `subnet mask`
+
+---
+
+## 1. Incident Detection & Syslog Evidence
+
+At `03:07 AM`, an alert fired on `R-WAN1` showing the OSPF adjacency to `R-TULSA1` (`10.31.0.1`) flapping and dropping on `GigabitEthernet0/0/1`:
+
+```text
+03:07:11  %OSPF-5-ADJCHG: Process 1, Nbr 10.31.0.1 on GigabitEthernet0/0/1 from FULL to DOWN, Neighbor Down: Dead timer expired
+03:07:12  %OSPF-5-ADJCHG: Process 1, Nbr 10.31.0.1 on GigabitEthernet0/0/1 from LOADING to DOWN, Neighbor Down: Dead timer expired
+03:07:44  %OSPF-5-ADJCHG: Process 1, Nbr 10.31.0.1 on GigabitEthernet0/0/1 from DOWN to INIT
+03:08:24  %OSPF-5-ADJCHG: Process 1, Nbr 10.31.0.1 on GigabitEthernet0/0/1 from INIT to DOWN, Neighbor Down: Dead timer expired
+```
+
+### Network Topology & Addressing
+
+| Device | Router ID | Interface | Broken Config | Expected / Fixed Config | OSPF Area | Network Type |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **`R-WAN1`** | `10.255.255.1` | `GigabitEthernet0/0/1` | `10.255.0.13/30` | `10.255.0.13/30` | Area `0` | `BROADCAST` |
+| **`R-TULSA1`** | `10.31.0.1` | `GigabitEthernet0/0/0` | `10.255.0.14/24` | `10.255.0.14/30` | Area `0` | `BROADCAST` |
+| **Tulsa Dock PC** | — | LAN (`VLAN 30`) | `10.31.30.10/24` | `10.31.30.10/24` | Area `0` | — |
+
+---
+
+## 2. Diagnostic Commands & Findings
+
+### Step 1: Inspect `R-WAN1` (HQ WAN Router)
+```ios
+enable
+show ip ospf neighbor
+show ip ospf interface GigabitEthernet0/0/1
+show running-config interface GigabitEthernet0/0/1
+show running-config | section router ospf
+```
+
+**Findings on `R-WAN1`:**
+* `GigabitEthernet0/0/1` was `up/up` with IP `10.255.0.13/30` (`255.255.255.252`).
+* OSPF Process `1` was running on `Area 0` with standard timers (`Hello 10`, `Dead 40`, `Wait 40`, `Retransmit 5`), `Network Type BROADCAST`, and `Neighbor Count is 0`.
+
+### Step 2: Inspect `R-TULSA1` (Tulsa Branch Router)
+```ios
+enable
+show ip interface brief
+show ip ospf interface GigabitEthernet0/0/0
+show running-config | section router ospf
+```
+
+**Findings on `R-TULSA1`:**
+* `GigabitEthernet0/0/0` was `up/up`, and `router ospf 1` included `network 10.255.0.12 0.0.0.3 area 0`.
+* However, `show ip ospf interface GigabitEthernet0/0/0` revealed the misconfiguration:
+  ```text
+  GigabitEthernet0/0/0 is up, line protocol is up
+    Internet Address 10.255.0.14/24, Area 0
+    Process ID 1, Router ID 10.31.0.1, Network Type BROADCAST, Cost: 1
+    Timer intervals configured, Hello 10, Dead 40, Wait 40, Retransmit 5
+    Neighbor Count is 0, Adjacent neighbor count is 0
+  ```
+
+### Root Cause
+* **OSPF Subnet Mask Mismatch (`/30` vs. `/24`):** On `BROADCAST` (multi-access) network types, OSPF compares the network mask field inside incoming Hello packets. Because `R-WAN1` was configured with `/30` (`255.255.255.252`) and `R-TULSA1` was configured with `/24` (`255.255.255.0`), the routers rejected each other's Hello packets and could not form an adjacency.
+
+---
+
+## 3. Remediation & Configuration
+
+### Broken vs. Fixed Configuration (`R-TULSA1`)
+
+**Before (Broken):**
+```ios
+interface GigabitEthernet0/0/0
+ ip address 10.255.0.14 255.255.255.0
+```
+
+**After (Fixed):**
+```ios
+interface GigabitEthernet0/0/0
+ ip address 10.255.0.14 255.255.255.252
+```
+
+### Commands Executed on `R-TULSA1`
+```ios
+configure terminal
+interface GigabitEthernet0/0/0
+ ip address 10.255.0.14 255.255.255.252
+end
+write memory
+```
+
+**Console Confirmation (`R-TULSA1`):**
+```text
+*Dec  5 08:23:17.389: %SYS-5-CONFIG_I: Configured from console by console
+*Dec  5 08:23:21.871: %OSPF-5-ADJCHG: Process 1, Nbr 10.255.255.1 on GigabitEthernet0/0/0 from LOADING to FULL, Loading Done
+R-TULSA1#write memory
+Building configuration...
+[OK]
+```
+
+---
+
+## 4. Verification & Flag Capture
+
+### Commands Executed on `R-WAN1`
+```ios
+show ip ospf neighbor
+ping 10.31.30.10
+```
+
+**Verification Output (`R-WAN1`):**
+```text
+*Dec  5 08:23:21.880: %OSPF-5-ADJCHG: Process 1, Nbr 10.31.0.1 on GigabitEthernet0/0/1 from LOADING to FULL, Loading Done
+
+R-WAN1#show ip ospf neighbor
+
+Neighbor ID     Pri   State           Dead Time   Address         Interface
+10.20.255.3       1   FULL/BDR        00:00:38    10.255.0.1      GigabitEthernet0/0/0
+10.31.0.1         1   FULL/BDR        00:00:38    10.255.0.14     GigabitEthernet0/0/1
+10.44.0.1         1   FULL/BDR        00:00:38    10.255.0.30     GigabitEthernet0/0/3
+10.52.0.1         1   FULL/BDR        00:00:38    10.255.0.22     GigabitEthernet0/0/2
+
+R-WAN1#ping 10.31.30.10
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to 10.31.30.10, timeout is 2 seconds:
+!!!!!
+Success rate is 100 percent (5/5), round-trip min/avg/max = 24/26/31 ms
+```
+
+### Lab Completion Answers
+* **Lab Flag:** `FMN{BACK_TO_FULL}`
+* **Chapter 3 Question (*"What was different between the two ends of the Tulsa link?"*):** `subnet mask`
+
+---
+
+## 5. Postmortem & Engineering Review
+
+### What Went Well
+* **Methodical Layer-by-Layer Isolation:** Verified physical/line-protocol status first (`show ip interface brief`), checked OSPF process settings (`router ospf 1`), and narrowed the issue down to interface-level OSPF attributes (`show ip ospf interface`).
+* **Minimal Blast Radius:** Updated only the affected WAN interface subnet mask without disturbing active neighbors (`10.20.255.3`, `10.44.0.1`, `10.52.0.1`) or local Tulsa VLANs.
+* **Configuration Persistence & Documentation:** Saved changes to NVRAM (`write memory`) immediately and documented the exact root cause for the postmortem review.
+
+### Areas for Improvement & Lessons Learned
+* **Escalation SLA Compliance:** Per team policy noted during the postmortem review with Sarah, any outage exceeding **15 minutes** requires an immediate escalation call (total outage time was **22 minutes**).
+* **OSPF Neighbor Checklist:** When an OSPF neighbor stays in `DOWN` or flaps between `INIT` and `DOWN` while both interfaces are `up/up`, check these 5 parameters first:
+  1. **Subnet mask** (must match on broadcast/NBMA links)
+  2. **Area ID** (must match on both interfaces)
+  3. **Hello / Dead timers** (must match)
+  4. **Authentication type & keys** (must match)
+  5. **MTU / Network Type** (mismatched MTU causes `EXSTART`/`EXCHANGE` stalls; mismatched network types can prevent route installation or adjacency)
