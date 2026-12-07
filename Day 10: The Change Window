@@ -1,0 +1,86 @@
+# Day 10: The Change Window — WAN Egress ACL Enforcement (CR-2026-0417)
+
+**Track:** From Helpdesk to Network Engineer (PingMyNetwork)  
+**Change Ticket:** `CR-2026-0417` (Standard Change | Risk: Medium)  
+**Maintenance Window:** Friday, 9:00 PM – 11:00 PM (Completed in 47 minutes)  
+**Target Device:** `R-WAN1` (`10.255.0.2`)  
+**Milestone Unlocked:** 7 Day Streak (One lesson a day, 7 days in a row)  
+
+---
+
+## 📌 Scenario Overview
+During an approved Friday night NOC maintenance window, Change Request `CR-2026-0417` was assigned to restrict access from three remote dock subnets (`Tulsa`, `Denver`, and `Reno`) toward Headquarters (`R-HQ1`).
+
+The objective was to apply a **single outbound Extended ACL** on `R-WAN1` allowing dock networks to reach only the HQ **DNS** and **CRM** servers while dropping all other dock traffic—without disrupting OSPF Area 0 adjacencies, SSH management return traffic, or general branch-to-HQ communications.
+
+---
+
+## 🗺️ Network Topology & Addressing
+
+| Role / Site | Device | Interface / Subnet | IP / Gateway |
+| :--- | :--- | :--- | :--- |
+| **NOC Workstation** | `LAPTOP` | Management | `10.20.10.51` |
+| **WAN Aggregation Router** | `R-WAN1` | `GigabitEthernet0/0/0` (Uplink to HQ) | `10.255.0.2/30` |
+| **Headquarters Core** | `R-HQ1` | `GigabitEthernet0/0/2` (Area 0) | `10.255.0.1/30` |
+| **Tulsa Docks** | `R-TULSA1` | `G0/0/1` (`10.255.0.12/30`) | `10.31.30.0/24` |
+| **Denver Docks** | `R-DEN1` | `G0/0/2` (`10.255.0.20/30`) | `10.52.30.0/24` |
+| **Reno Docks** | `R-RENO1` | `G0/0/3` (`10.255.0.28/30`) | `10.44.30.0/24` |
+| **HQ DNS Server** | — | HQ Server Subnet | `10.20.8.10` |
+| **HQ CRM Server** | — | HQ Server Subnet | `10.20.8.11` |
+
+---
+
+## 📋 Pre-Change Plan & Rollback Strategy
+1. **Discovery & Verification:** Connect to `R-WAN1` (`10.255.0.2`) over SSH (`tech`) and verify active interfaces (`show ip interface brief`), OSPF routing (`show ip route`), and neighbor adjacencies (`show cdp neighbors`).
+2. **Configuration Backup:** Save existing running configuration before making changes.
+3. **Egress Policy Design:** Configure one named Extended ACL (`DOCK_WHITELIST`) and apply it **outbound** on `GigabitEthernet0/0/0` (the single transit link facing `R-HQ1`).
+4. **Rollback Plan:** If HQ connectivity or branch routing degrades during the window, immediately detach the ACL from the egress interface:
+   ```ios
+   configure terminal
+   interface GigabitEthernet0/0/0
+    no ip access-group DOCK_WHITELIST out
+   end
+   ```
+
+---
+
+## ⚙️ Implementation Commands (`R-WAN1`)
+
+```ios
+configure terminal
+!
+ip access-list extended DOCK_WHITELIST
+ permit ip 10.31.30.0 0.0.0.255 host 10.20.8.10
+ permit ip 10.31.30.0 0.0.0.255 host 10.20.8.11
+ permit ip 10.52.30.0 0.0.0.255 host 10.20.8.10
+ permit ip 10.52.30.0 0.0.0.255 host 10.20.8.11
+ permit ip 10.44.30.0 0.0.0.255 host 10.20.8.10
+ permit ip 10.44.30.0 0.0.0.255 host 10.20.8.11
+ deny ip 10.31.30.0 0.0.0.255 any
+ deny ip 10.52.30.0 0.0.0.255 any
+ deny ip 10.44.30.0 0.0.0.255 any
+ permit ip any any
+exit
+!
+interface GigabitEthernet0/0/0
+ ip access-group DOCK_WHITELIST out
+end
+!
+write memory
+```
+
+---
+
+## ✅ Verification & Lab Answers
+* **Task 1 (`Apply the audit rule`):** Verified `DOCK_WHITELIST` bound outbound on `GigabitEthernet0/0/0` and removed unused temporary ACLs.
+* **Task 2 (`Save the configuration on R-WAN1`):** Committed running-config to NVRAM via `write memory`.
+* **Lab Flag:** `PMN{IN_THE_WINDOW}`
+* **Post-Window Review Question:** *Which line at the bottom of your ACL keeps everything that is not the docks passing?*  
+  **Answer:** `permit ip any any`
+
+---
+
+## 💡 Key Engineering Takeaways
+* **Implicit Deny Awareness:** Cisco IOS ACLs end with an invisible `deny ip any any`. Omitting `permit ip any any` at the bottom of an outbound WAN ACL immediately blocks non-dock traffic—including SSH return traffic from the branch routers.
+* **Single Point of Enforcement:** Applying one outbound ACL on `R-WAN1`'s HQ uplink (`G0/0/0`) cleanly enforces policy across all three branch links (`G0/0/1`, `G0/0/2`, `G0/0/3`).
+* **Change Discipline:** Validating routes and neighbors before applying changes and saving configurations before and after execution keeps maintenance windows fast and low-risk.
