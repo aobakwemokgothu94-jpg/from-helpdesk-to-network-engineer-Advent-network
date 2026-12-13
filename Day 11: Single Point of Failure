@@ -1,0 +1,158 @@
+# Network Architecture & High-Availability Case Study: HQ Core Redundancy (HSRP)
+
+## 1. Executive Summary
+Halverton Headquarters experienced a **90-minute total network outage** when its single Layer 3 core switch (`SW-CORE1`) failed. Because all four internal VLANs terminated their Switched Virtual Interfaces (SVIs) exclusively on `SW-CORE1`, a single hardware failure severed all inter-VLAN routing and WAN connectivity.
+
+To eliminate this single point of failure without disrupting end-user devices, a second Layer 3 core switch (`SW-CORE2`) was deployed in a dual-homed topology and configured with **Hot Standby Router Protocol (HSRP) Version 2**. During live failover testing, gateway transition occurred automatically with **0% packet loss** to internal servers and **1 monitoring alert** recorded during maintenance.
+
+---
+
+## 2. Root Cause & Topology Analysis
+
+### Legacy Architecture (Single Point of Failure)
+* **Single Core Bottleneck:** All three access switches and the WAN edge router (`R-HQ1`, uplink `10.20.1.0/30`) converged on `SW-CORE1`.
+* **Gateway Isolation:** All default gateways (`10.20.8.1`, `10.20.10.1`, `10.20.12.1`, `10.20.30.1`) existed solely as SVIs on `SW-CORE1`.
+* **Impact:** When `SW-CORE1` went offline, all HQ subnets (`Servers`, `Office`, `Finance`, `Docks`, and `Mgmt`) went unreachable while remote branches (`10.31.0.0/16`, `10.52.0.0/16`, `10.44.0.0/16`) remained online.
+
+### Target Dual-Core Architecture
+* **Physical Redundancy:** `SW-CORE2` was racked and dual-homed to all three access switches (`G1/0/1`, `G1/0/22`, `G1/0/24`), cross-connected to `SW-CORE1` (`G1/0/2`), and uplinked to `R-HQ1` (`G0/0/3` via `10.20.2.0/30`).
+* **Zero-Touch Host Constraint ("The One Rule"):** End hosts retained their existing static or DHCP-assigned default gateways (`.1`). HSRP virtual IP addresses were mapped to the legacy gateway IPs while physical switch SVIs were re-addressed to `.252` and `.253`.
+
+---
+
+## 3. IP Addressing & HSRP Design Matrix
+
+| VLAN ID | Segment Name | Subnet | Virtual Gateway (VIP) | `SW-CORE1` SVI (Active) | `SW-CORE2` SVI (Standby) | HSRP Group | Priority (`CORE1` / `CORE2`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **VLAN 8** | Servers | `10.20.8.0/24` | `10.20.8.1` | `10.20.8.252` | `10.20.8.253` | Group 8 | `110` / `100` |
+| **VLAN 10** | Office (Floor 3) | `10.20.10.0/24` | `10.20.10.1` | `10.20.10.252` | `10.20.10.253` | Group 10 | `110` / `100` |
+| **VLAN 12** | Finance | `10.20.12.0/24` | `10.20.12.1` | `10.20.12.252` | `10.20.12.253` | Group 12 | `110` / `100` |
+| **VLAN 30** | Docks | `10.20.30.0/24` | `10.20.30.1` | `10.20.30.252` | `10.20.30.253` | Group 30 | `110` / `100` |
+
+> **Architectural Note on Remaining Single Points of Failure:** `SW-CORE1` continues to act as the sole DHCP server for the Office and Docks VLANs, and `R-HQ1` remains a single edge router. Both are scoped for subsequent high-availability phases.
+
+---
+
+## 4. Production Switch Configurations
+
+### `SW-CORE1` (Primary / Active Gateway)
+Configured with HSRP version 2, priority `110`, and `preempt` to ensure deterministic primary forwarding whenever healthy.
+
+```ios
+interface Vlan8
+ ip address 10.20.8.252 255.255.255.0
+ standby version 2
+ standby 8 ip 10.20.8.1
+ standby 8 priority 110
+ standby 8 preempt
+ no shutdown
+!
+interface Vlan10
+ ip address 10.20.10.252 255.255.255.0
+ standby version 2
+ standby 10 ip 10.20.10.1
+ standby 10 priority 110
+ standby 10 preempt
+ no shutdown
+!
+interface Vlan12
+ ip address 10.20.12.252 255.255.255.0
+ standby version 2
+ standby 12 ip 10.20.12.1
+ standby 12 priority 110
+ standby 12 preempt
+ no shutdown
+!
+interface Vlan30
+ ip address 10.20.30.252 255.255.255.0
+ standby version 2
+ standby 30 ip 10.20.30.1
+ standby 30 priority 110
+ standby 30 preempt
+ no shutdown
+```
+
+### `SW-CORE2` (Secondary / Standby Gateway)
+Configured with HSRP version 2, default priority `100`, and `preempt` to assume gateway forwarding immediately upon `SW-CORE1` failure.
+
+```ios
+interface Vlan8
+ ip address 10.20.8.253 255.255.255.0
+ standby version 2
+ standby 8 ip 10.20.8.1
+ standby 8 preempt
+ no shutdown
+!
+interface Vlan10
+ ip address 10.20.10.253 255.255.255.0
+ standby version 2
+ standby 10 ip 10.20.10.1
+ standby 10 preempt
+ no shutdown
+!
+interface Vlan12
+ ip address 10.20.12.253 255.255.255.0
+ standby version 2
+ standby 12 ip 10.20.12.1
+ standby 12 preempt
+ no shutdown
+!
+interface Vlan30
+ ip address 10.20.30.253 255.255.255.0
+ standby version 2
+ standby 30 ip 10.20.30.1
+ standby 30 preempt
+ no shutdown
+```
+
+---
+
+## 5. Validation & Failover Telemetry
+
+### 1. HSRP Control Plane Verification (`SW-CORE1# show standby brief`)
+```text
+Interface   Grp  Pri P State   Active          Standby         Virtual IP
+Vl8         8    110 P Active  local           10.20.8.253     10.20.8.1
+Vl10        10   110 P Active  local           10.20.10.253    10.20.10.1
+Vl12        12   110 P Active  local           10.20.12.253    10.20.12.1
+Vl30        30   110 P Active  local           10.20.30.253    10.20.30.1
+```
+
+### 2. Controlled Failover & Data Plane Verification
+All four SVIs on `SW-CORE1` were administratively shut down (`shutdown`) to simulate a core switch failure. End-to-end reachability was verified from `PC1` (VLAN 10) to both the virtual default gateway (`10.20.10.1`) and an application server in VLAN 8 (`10.20.8.10`):
+
+```text
+C:\> ping 10.20.10.1
+Packets: Sent = 4, Received = 4, Lost = 0 (0% loss), Approximate round trip times: Average = 20ms
+
+C:\> ping 10.20.8.10
+Packets: Sent = 4, Received = 4, Lost = 0 (0% loss), Approximate round trip times: Average = 30ms
+```
+
+### 3. Preemption & OSPF Convergence Logs (`SW-CORE2`)
+When `SW-CORE1` SVIs were restored (`no shutdown`), `SW-CORE2` logged clean HSRP state transitions back to `Standby` and re-established OSPF Process 1 neighbor adjacencies (`10.20.99.2` / `10.20.99.3`) to `FULL` across all four VLANs:
+
+```text
+%HSRP-6-STATECHANGE: Vl8 Grp 8 state Active -> Standby
+%HSRP-6-STATECHANGE: Vl10 Grp 10 state Active -> Standby
+%HSRP-6-STATECHANGE: Vl12 Grp 12 state Active -> Standby
+%HSRP-6-STATECHANGE: Vl30 Grp 30 state Active -> Standby
+%OSPF-5-ADJCHG: Process 1, Nbr 10.20.99.2 on Vlan8 from LOADING to FULL, Loading Done
+%OSPF-5-ADJCHG: Process 1, Nbr 10.20.99.2 on Vlan12 from LOADING to FULL, Loading Done
+%OSPF-5-ADJCHG: Process 1, Nbr 10.20.99.2 on Vlan10 from LOADING to FULL, Loading Done
+%OSPF-5-ADJCHG: Process 1, Nbr 10.20.99.2 on Vlan30 from LOADING to FULL, Loading Done
+```
+
+---
+
+## 6. Evidence & Visual Artifacts Index
+
+| Artifact Filename | Description & Technical Proof |
+| :--- | :--- |
+| `01-outage-dashboard.png` | Baseline monitoring view capturing the `DOWN` state across VLANs 8, 10, 12, 30, and 99 during the 90-minute core outage. |
+| `02-hsrp-topology.png` | Logical and physical Layer 2/Layer 3 topology showing dual-homed access switches and dual uplinks (`10.20.1.0/30`, `10.20.2.0/30`) to `R-HQ1`. |
+| `03-sw-core1-config.png` | CLI configuration of `SW-CORE1` SVIs (`.252`), `standby version 2`, `priority 110`, and `preempt`. |
+| `04-standby-brief.png` | Output of `show standby brief` confirming `Active` state and `P` (preempt) flags across Groups 8, 10, 12, and 30. |
+| `05-failover-ping-test.png` | ICMP validation from `PC1` proving 0% packet loss to `10.20.10.1` and `10.20.8.10` while `SW-CORE1` SVIs were shut down. |
+| `06-preemption-ospf-logs.png` | Console telemetry on `SW-CORE2` demonstrating `Active -> Standby` preemption, OSPF `FULL` neighbor recovery, and NVRAM persistence (`write memory`). |
+| `07-completion-summary.png` | Lab verification (`3/3` tasks complete) and post-change monitoring confirmation (`1` alert during failover test). |
