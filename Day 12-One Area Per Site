@@ -1,0 +1,127 @@
+Day 12: One Area Per Site — Multi-Area OSPF & Stub Design1. Scenario & Architecture SummaryInitial State (Month 21): Single-area OSPF (area 0) across HQ (R-HQ1), R-WAN1, and remote sites (R-TULSA1, R-DEN1, R-RENO1). A flapping link at Reno triggered SPF recomputations across all sites.Initial OSPF area count: 1 (area 0)Target Design (One Area Per Site + Stub Areas):Area 0 (Backbone): HQ subnets and the link between R-HQ1 and R-WAN1 (10.255.0.0/30 on R-WAN1 GigabitEthernet0/0/0).Area 31 (Tulsa — Stub): 10.31.30.0/24 (GigabitEthernet0/1) and WAN link 10.255.0.12/30 (.13 on R-WAN1 Gi0/0/1, .14 on R-TULSA1 Gi0/0/0).Area 52 (Denver — Stub): 10.52.30.0/24 (GigabitEthernet0/1) and WAN link 10.255.0.20/30 (.21 on R-WAN1 Gi0/0/2, .22 on R-DEN1 Gi0/0/0). Denver dock PC IP: 10.52.30.10.Area 44 (Reno — Stub): 10.44.30.0/24 (GigabitEthernet0/1) and WAN link 10.255.0.28/30 (.29 on R-WAN1 Gi0/0/3, .30 on R-RENO1 Gi0/0/0).ABR: R-WAN1 sits in areas 0, 31, 52, and 44, advertising default routes (0.0.0.0/0) into stub areas 31, 52, and 44 while retaining inter-area summary reachability.Future Expansion (April): Austin (area 33) and Omaha (10.47.30.0/24 -> Area 47) come online off R-WAN1.Flag Unlocked: PMN{ONE_AREA_PER_SITE} (4/4 tasks completed).2. Baseline Inspection CommandsRun on each router (R-WAN1, R-TULSA1, R-DEN1, R-RENO1) before modifying OSPF:Cisco CLIenable
+show running-config | section router ospf
+show ip interface brief
+show ip ospf neighbor
+3. Router Configuration Code SnippetsA. R-TULSA1 (Area 31 Stub)Cisco CLIconfigure terminal
+router ospf 1
+ no network 10.255.0.12 0.0.0.3 area 0
+ no network 10.31.30.0 0.0.0.255 area 0
+ network 10.255.0.12 0.0.0.3 area 31
+ network 10.31.30.0 0.0.0.255 area 31
+ area 31 stub
+end
+B. R-DEN1 (Area 52 Stub)Cisco CLIconfigure terminal
+router ospf 1
+ no network 10.255.0.20 0.0.0.3 area 0
+ no network 10.52.30.0 0.0.0.255 area 0
+ network 10.255.0.20 0.0.0.3 area 52
+ network 10.52.30.0 0.0.0.255 area 52
+ area 52 stub
+end
+C. R-RENO1 (Area 44 Stub)Cisco CLIconfigure terminal
+router ospf 1
+ no network 10.255.0.28 0.0.0.3 area 0
+ no network 10.44.30.0 0.0.0.255 area 0
+ network 10.255.0.28 0.0.0.3 area 44
+ network 10.44.30.0 0.0.0.255 area 44
+ area 44 stub
+end
+D. R-WAN1 (ABR Across Areas 0, 31, 52, and 44)Cisco CLIconfigure terminal
+router ospf 1
+ no network 10.255.0.12 0.0.0.3 area 0
+ no network 10.255.0.20 0.0.0.3 area 0
+ no network 10.255.0.28 0.0.0.3 area 0
+ network 10.255.0.12 0.0.0.3 area 31
+ network 10.255.0.20 0.0.0.3 area 52
+ network 10.255.0.28 0.0.0.3 area 44
+ area 31 stub
+ area 52 stub
+ area 44 stub
+end
+4. Verification, Reachability Test & PersistenceRouter Verification (R-WAN1, R-TULSA1, R-DEN1, R-RENO1)Cisco CLIshow ip ospf neighbor
+show ip ospf
+show running-config | section router ospf
+End-to-End Connectivity Test from TULSA-PCPlaintextping 10.52.30.10
+Expected result: Packets: Sent = 4, Received = 4, Lost = 0 (0% loss).Save Configuration on All Four RoutersRun on R-WAN1, R-TULSA1, R-DEN1, and R-RENO1:Cisco CLIenable
+write memory
+5. Companion Reference: Dual-Core HSRP Gateway Failover (SW-CORE1 & SW-CORE2)IP & HSRP MappingVLANNameVirtual Gateway (VIP)SW-CORE1 SVISW-CORE2 SVIHSRP Group8Servers10.20.8.110.20.8.252/2410.20.8.253/24810Office10.20.10.110.20.10.252/2410.20.10.253/241012Finance10.20.12.110.20.12.252/2410.20.12.253/241230Docks10.20.30.110.20.30.252/2410.20.30.253/2430SW-CORE1 Configuration (Preferred Active, Priority 110, Preempt)Cisco CLIenable
+configure terminal
+ip routing
+!
+interface Vlan8
+ ip address 10.20.8.252 255.255.255.0
+ standby version 2
+ standby 8 ip 10.20.8.1
+ standby 8 priority 110
+ standby 8 preempt
+ no shutdown
+!
+interface Vlan10
+ ip address 10.20.10.252 255.255.255.0
+ standby version 2
+ standby 10 ip 10.20.10.1
+ standby 10 priority 110
+ standby 10 preempt
+ no shutdown
+!
+interface Vlan12
+ ip address 10.20.12.252 255.255.255.0
+ standby version 2
+ standby 12 ip 10.20.12.1
+ standby 12 priority 110
+ standby 12 preempt
+ no shutdown
+!
+interface Vlan30
+ ip address 10.20.30.252 255.255.255.0
+ standby version 2
+ standby 30 ip 10.20.30.1
+ standby 30 priority 110
+ standby 30 preempt
+ no shutdown
+end
+show standby brief
+SW-CORE2 Configuration (Standby, Default Priority 100, Preempt)Cisco CLIenable
+configure terminal
+ip routing
+!
+interface Vlan8
+ ip address 10.20.8.253 255.255.255.0
+ standby version 2
+ standby 8 ip 10.20.8.1
+ standby 8 preempt
+ no shutdown
+!
+interface Vlan10
+ ip address 10.20.10.253 255.255.255.0
+ standby version 2
+ standby 10 ip 10.20.10.1
+ standby 10 preempt
+ no shutdown
+!
+interface Vlan12
+ ip address 10.20.12.253 255.255.255.0
+ standby version 2
+ standby 12 ip 10.20.12.1
+ standby 12 preempt
+ no shutdown
+!
+interface Vlan30
+ ip address 10.20.30.253 255.255.255.0
+ standby version 2
+ standby 30 ip 10.20.30.1
+ standby 30 preempt
+ no shutdown
+end
+show standby brief
+Failover Test, Recovery & SaveCisco CLIconfigure terminal
+interface range Vlan8, Vlan10, Vlan12, Vlan30
+ shutdown
+end
+From PC1 (floor 3):Plaintextping 10.20.10.1
+ping 10.20.8.10
+Restore interfaces and save on both SW-CORE1 and SW-CORE2:Cisco CLIconfigure terminal
+interface range Vlan8, Vlan10, Vlan12, Vlan30
+ no shutdown
+end
+write memory
