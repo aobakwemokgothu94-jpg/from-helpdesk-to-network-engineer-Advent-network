@@ -1,0 +1,132 @@
+Day 13: The Rack Move — Network Incident Troubleshooting & Remediation
+
+Platform: PingMyNetwork (From Helpdesk to Network Engineer Track)
+Lesson: Day 13: The Rack Move
+Status: Completed (3/3 Tasks)
+
+📋 Incident Overview
+
+Following an overnight physical rack move performed by an external contractor, the monitoring wall reported two active outages and three alerts across the enterprise campus network. Physical cables were patched into incorrect switch ports, breaking Layer 2 trunking, triggering port-security shutdowns, placing servers into the wrong VLANs, and degrading HSRP gateway redundancy.
+
+Lab Objectives
+
+1. Clear the wall: Resolve two outages and three alerts across the core, distribution, and server access layers.
+2. Enforce security policy: Maintain the audit rule of one MAC address per server port using sticky port security.
+3. Persist configurations: Save running configurations (write memory) on every modified network device.
+
+🏗️ Network Architecture & Expected Baseline
+
+• Core Layer (SW-CORE1 & SW-CORE2):
+	• Inter-switch link: Gi1/0/2 and Gi1/0/3 bundled into Port-channel 1 (Po1) via LACP (mode active).
+	• First-Hop Redundancy: HSRP active on SW-CORE1 (Priority 110, preempt) and standby on SW-CORE2 (Priority 100, preempt) for VLAN 8 (Servers), VLAN 10 (3F Access), VLAN 12 (Finance), and VLAN 30 (Warehouse).
+• Server Access Layer (SW-3F-SRV1):
+	• Gi0/1: SRV-DNS (10.20.8.10, VLAN 8, port-security max 1 sticky MAC, shutdown violation)
+	• Gi0/2: SRV-CRM (10.20.8.11, VLAN 8, port-security max 1 sticky MAC, shutdown violation)
+	• Gi0/4 (Expected): SRV-FINANCE (10.20.12.10, VLAN 12, port-security max 1 sticky MAC, shutdown violation)
+	• Uplinks: Gi0/24 \(\rightarrow \) SW-CORE1 (Gi1/0/22), Gi0/23 \(\rightarrow \) SW-CORE2 (Gi1/0/22)
+• Distribution / Access / WAN (SW-3F-ACC1, SW-WH1, R-HQ1):
+	• Dual-homed Layer 2 trunks to both core switches and OSPF routing on R-HQ1.
+
+🔍 Root Cause Analysis & Troubleshooting Walkthrough
+
+
+1. Swapped Server Cables & Port-Security Violations (SW-3F-SRV1)
+
+• Diagnostics:cisco
+show interfaces status
+show port-security
+show port-security interface gi0/1
+show port-security interface gi0/2
+Use code with caution.
+• Findings:
+	• During the rack move, the contractor swapped the cables for SRV-DNS and SRV-CRM between Gi0/1 and Gi0/2. Because sticky MAC addresses from the original ports were still bound, both ports entered Secure-shutdown (err-disabled) with security violations, causing Outage #1.
+• Resolution:cisco
+configure terminal
+interface range gi0/1 - 2
+ shutdown
+ no switchport port-security mac-address sticky
+ switchport port-security mac-address sticky
+ no shutdown
+end
+Use code with caution.
+
+2. Finance Server Mis-Patched Into Wrong Port & VLAN (SW-3F-SRV1)
+
+• Diagnostics:cisco
+show interfaces status
+show run interface gi0/4
+Use code with caution.
+• Findings:
+	• Expected port Gi0/4 (SRV-FINANCE, VLAN 12) was notconnect, while spare port Gi0/5 was connected in VLAN 8 with no port security configured—causing Outage #2 (SRV-FINANCE unreachable) and violating the security audit rule.
+• Resolution:cisco
+configure terminal
+interface gi0/4
+ no description
+ no switchport port-security mac-address sticky 00e0.b0a0.0012
+ no switchport port-security mac-address sticky
+ no switchport port-security
+ switchport access vlan 8
+!
+interface gi0/5
+ description SRV-FINANCE
+ switchport mode access
+ switchport access vlan 12
+ spanning-tree portfast
+ switchport port-security
+ switchport port-security mac-address sticky
+end
+Use code with caution.
+
+3. Server Switch Uplink Mis-Patched Into Access Port (SW-CORE1)
+
+• Diagnostics:cisco
+show cdp neighbors
+show interfaces status
+show interfaces trunk
+Use code with caution.
+• Findings:
+	• SW-3F-SRV1 (Gi0/24) was plugged into SW-CORE1 Gi1/0/21 (SPARE) instead of Gi1/0/22. Because Gi1/0/21 was configured as a default VLAN 1 access port rather than an 802.1Q trunk, uplink redundancy to SW-CORE1 was broken.
+• Resolution:cisco
+configure terminal
+interface gi1/0/21
+ description TO SW-3F-SRV1 Gi0/24
+ switchport mode trunk
+end
+Use code with caution.
+
+4. HSRP Standby Interface Shutdown for VLAN 12 (SW-CORE2)
+
+• Diagnostics:cisco
+show standby brief
+show run interface vlan 12
+Use code with caution.
+• Findings:
+	• On SW-CORE1, HSRP Group 12 (Vlan12) showed Standby: unknown. Inspecting SW-CORE2 revealed interface Vlan12 (10.20.12.253, VIP 10.20.12.1) was administratively shutdown and missing standby 12 preempt.
+• Resolution:cisco
+configure terminal
+interface vlan 12
+ standby 12 preempt
+ no shutdown
+end
+Use code with caution.
+
+5. Configuration Persistence (SW-CORE1, SW-CORE2, SW-3F-SRV1)
+
+• Saved all changes across every modified device:cisco
+write memory
+Use code with caution.
+
+✅ Verification & End-to-End Validation
+
+• HSRP & Trunking: Verified show standby brief on both core switches (Vlan8, Vlan10, Vlan12, Vlan30 all Active on SW-CORE1 and Standby on SW-CORE2) and confirmed all VLANs forwarding via show interfaces trunk.
+• Port Security: Verified show port-security on SW-3F-SRV1 (Gi0/1, Gi0/2, Gi0/5 all Secure-up with MaxSecureAddr: 1 and CurrentAddr: 1).
+• End-to-End Connectivity (PC1):
+	• ping 10.20.8.10 (SRV-DNS) — 0% loss
+	• ping 10.20.8.11 (SRV-CRM) — 0% loss
+	• ping 10.20.12.10 (SRV-FINANCE) — 0% loss
+
+🛠️ Key Takeaways & Skills Demonstrated
+
+• Systematic Layer 1 \(\rightarrow \) Layer 2 \(\rightarrow \) Layer 3 incident isolation using show cdp neighbors, show interfaces status, show interfaces trunk, show port-security, show standby brief, and show ip ospf neighbor.
+• Remediating Cisco port-security err-disabled states and sticky MAC address bindings after physical hardware moves.
+• Restoring 802.1Q trunking, VLAN segmentation, and HSRP gateway redundancy without disrupting active production traffic.
