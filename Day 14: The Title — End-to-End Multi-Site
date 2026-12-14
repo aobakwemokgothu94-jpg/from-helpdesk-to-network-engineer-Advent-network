@@ -1,0 +1,130 @@
+Day 14: The Title — End-to-End Multi-Site Network Troubleshooting Capstone
+
+Platform: PingMyNetwork (From Helpdesk to Network Engineer Track — Final Capstone)
+Lesson: Day 14: The Title
+Status: Completed (3/3 Tasks)
+
+📋 Scenario Overview
+
+As the final practical assessment for promotion to Network Engineer, end-to-end connectivity between the Reno Dock workstation (RENO-PC / 10.44.30.10) and the HQ CRM server (SRV-CRM / 10.20.8.11) was broken across six distinct Layer 2 and Layer 3 faults spanning branch switching, OSPF stub routing, extended WAN ACLs, static blackhole routes, OSPF network-type mismatches, and server VLAN assignments.
+
+Lab Objectives & Architectural Constraints
+
+• [x] Task 1: Restore full bidirectional ICMP reachability from the Reno dock PC (10.44.30.10) to the HQ CRM server (10.20.8.11).
+• [x] Task 2: Preserve all architectural and security policies:
+	• Branch OSPF areas (including Reno AREA 44) must remain stub areas (area 44 stub).
+	• The dock security audit rule must remain enforced: branch dock subnets (10.31.30.0/24, 10.52.30.0/24, 10.44.30.0/24) may only communicate with HQ DNS (10.20.8.10) and CRM (10.20.8.11).
+• [x] Task 3: Persist all configuration changes to NVRAM (write memory) on every modified device.
+
+🗺️ End-to-End Packet Path
+
+Show Code
+
+🔍 Root Cause Analysis & Troubleshooting Walkthrough (6 Faults)
+
+
+Fault 1: Wrong Access VLAN on Branch Switch (SW-RENO1)
+
+• Diagnostics:cisco
+show interfaces status
+show vlan brief
+show interfaces trunk
+Use code with caution.
+• Root Cause: Gi0/1 (DOCK1-PC) was assigned to VLAN 3 (VLAN0003) instead of VLAN 30 (DOCKS), preventing traffic from reaching R-RENO1 subinterface Gi0/1.30 (10.44.30.1).
+• Remediation:cisco
+configure terminal
+interface gi0/1
+ switchport access vlan 30
+end
+write memory
+Use code with caution.
+
+Fault 2: Missing OSPF Network Statement for Reno Dock Subnet (R-RENO1)
+
+• Diagnostics:cisco
+show ip interface brief
+show ip ospf neighbor
+show run | section ospf
+Use code with caution.
+• Root Cause: Under router ospf 1, R-RENO1 advertised 10.255.0.28/30 and 10.44.99.0/24, omitting 10.44.30.0/24 from area 44 (stub). Upstream routers (R-WAN1, R-HQ1) lacked a return route to RENO-PC.
+• Remediation:cisco
+configure terminal
+router ospf 1
+ network 10.44.30.0 0.0.0.255 area 44
+end
+write memory
+Use code with caution.
+
+Fault 3: Extended WAN ACL Blocking Reno-to-CRM Traffic (R-WAN1)
+
+• Diagnostics:cisco
+show ip access-lists 130
+show run interface gi0/0/0
+Use code with caution.
+• Root Cause: Extended IP access list 130 (applied outbound on Gi0/0/0 toward R-HQ1) permitted 10.44.30.0/24 to host 10.20.8.10 (DNS) on sequence 70 and immediately denied 10.44.30.0/24 any on sequence 90, dropping packets destined for CRM (10.20.8.11).
+• Remediation: Inserted sequence 80 to permit CRM traffic while keeping the audit deny rule intact:cisco
+configure terminal
+ip access-list extended 130
+ 80 permit ip 10.44.30.0 0.0.0.255 host 10.20.8.11
+end
+write memory
+Use code with caution.
+
+Fault 4: Static Null0 Blackhole Route (R-HQ1)
+
+• Diagnostics:cisco
+show ip route 10.44.30.0
+show run | include ip route
+Use code with caution.
+• Root Cause: A static route (ip route 10.44.30.0 255.255.255.0 Null0) with administrative distance 1 overrode OSPF (AD 110) on R-HQ1, silently discarding all return traffic bound for Reno docks.
+• Remediation:cisco
+configure terminal
+no ip route 10.44.30.0 255.255.255.0 Null0
+end
+write memory
+Use code with caution.
+
+Fault 5: OSPF Network Type Mismatch on HQ-WAN Link (R-HQ1)
+
+• Diagnostics:cisco
+show run interface gi0/0/2
+show ip ospf neighbor
+show ip route 10.20.8.11
+Use code with caution.
+• Root Cause: R-HQ1 Gi0/0/2 was configured with ip ospf network point-to-point while R-WAN1 Gi0/0/0 used default broadcast. OSPF formed a FULL adjacency but failed to install LSAs into R-WAN1's routing table (% Network not in table for 10.20.8.0/24).
+• Remediation:cisco
+configure terminal
+interface gi0/0/2
+ no ip ospf network point-to-point
+end
+write memory
+Use code with caution.
+
+Fault 6: Wrong Access VLAN on CRM Server Port (SW-3F-SRV1)
+
+• Diagnostics:cisco
+show interfaces status
+show port-security
+Use code with caution.
+• Root Cause: Gi0/2 (SRV-CRM / 10.20.8.11) was assigned to VLAN 21 instead of VLAN 8, isolating the CRM server from its HSRP default gateway (10.20.8.1).
+• Remediation:cisco
+configure terminal
+interface gi0/2
+ switchport access vlan 8
+end
+write memory
+Use code with caution.
+
+✅ End-to-End Verification & Completion Summary
+
+1. OSPF & Routing Verification:
+	• Confirmed R-WAN1 installed 10.20.8.0/24 via 10.255.0.1 (R-HQ1) and 10.44.30.0/24 via 10.255.0.30 (R-RENO1) while preserving area 44 stub.
+2. HSRP & Core Verification:
+	• Confirmed SW-CORE1 (Active, Priority 110) and SW-CORE2 (Standby, Priority 100) maintained healthy HSRP states across Vlan8, Vlan10, Vlan12, and Vlan30.
+3. End-to-End Validation (RENO-PC):bash
+tracert -d 10.20.8.11   # Verified full 5-hop path -> 10.20.8.11
+ping 10.20.8.11         # 4 sent, 4 received, 0% packet loss
+Use code with caution.
+4. Lab Artifacts:
+	• Lab Flag: PMN{SIX_FAULTS_FIXED}
+	• Capstone Assessment Answer: ENARSI
